@@ -1,0 +1,565 @@
+# Package Structure
+
+This guide explains the detailed structure and organization of each package in the Excalidraw monorepo.
+
+## @excalidraw/excalidraw
+
+**Location:** `packages/excalidraw/`
+**Version:** 0.18.0
+**Published to:** [npm](https://www.npmjs.com/package/@excalidraw/excalidraw)
+
+The main React component library that powers the Excalidraw editor.
+
+### Directory Structure
+
+```
+packages/excalidraw/
+├── index.tsx                  # Main entry point, exports Excalidraw component
+├── package.json              # Package configuration
+├── tsconfig.json             # TypeScript configuration
+│
+├── components/               # React UI components
+│   ├── App.tsx              # Main application component (11,500+ lines)
+│   ├── Actions.tsx          # Action UI definitions
+│   ├── ColorPicker/         # Color selection UI
+│   ├── Sidebar/             # Right sidebar components
+│   ├── main-menu/           # Main menu UI
+│   ├── live-collaboration/  # Collaboration features
+│   ├── CommandPalette/      # Command palette (Cmd+K)
+│   ├── canvases/           # Canvas rendering wrappers
+│   ├── footer/             # Footer UI components
+│   ├── dialogs/            # Modal dialogs
+│   ├── icons/              # SVG icon components
+│   └── ...                 # 1000+ component files
+│
+├── actions/                # Action handlers
+│   ├── actionCanvas.tsx    # Canvas actions (zoom, export)
+│   ├── actionClipboard.tsx # Copy/paste operations
+│   ├── actionProperties.tsx # Element property changes
+│   ├── actionAlign.tsx     # Alignment operations
+│   ├── actionGroup.tsx     # Grouping operations
+│   ├── actionExport.tsx    # Export functionality
+│   ├── actionHistory.tsx   # Undo/redo
+│   └── ...                # 40+ action files
+│
+├── context/               # React Context providers
+│   ├── tunnels.ts         # Portal tunneling for components
+│   └── ui-appState.ts     # App state context
+│
+├── data/                 # Data management & serialization
+│   ├── restore.ts        # Restore state from saved data
+│   ├── json.ts          # JSON serialization
+│   ├── blob.ts          # Blob/file handling
+│   ├── library.ts       # Library management
+│   ├── transform.ts     # Data transformations
+│   ├── reconcile.ts     # Multiplayer reconciliation
+│   ├── encryption.ts    # Data encryption
+│   └── EditorLocalStorage.ts # Browser storage
+│
+├── renderer/            # Canvas rendering
+│   ├── staticScene.ts         # Static scene rendering
+│   ├── interactiveScene.ts    # Interactive canvas rendering
+│   ├── staticSvgScene.ts      # SVG export rendering
+│   └── helpers.ts             # Rendering utilities
+│
+├── scene/              # Scene management
+│   ├── Renderer.ts     # Main renderer class
+│   ├── index.ts        # Scene exports
+│   ├── normalize.ts    # Normalize zoom/grid
+│   ├── scroll.ts       # Scroll handling
+│   └── zoom.ts         # Zoom handling
+│
+├── hooks/              # Custom React hooks
+│   ├── useCallbackRefState.ts
+│   ├── useEmitter.ts
+│   ├── useStable.ts
+│   └── useLibraryItemSvg.ts
+│
+├── css/               # Stylesheets
+│   ├── app.scss       # Main application styles
+│   └── styles.scss    # Additional styles
+│
+├── fonts/             # Custom web fonts
+│   ├── Virgil.woff2
+│   ├── Cascadia.woff2
+│   └── ...           # 8 font families
+│
+├── locales/          # i18n translations
+│   ├── en.json       # English (default)
+│   ├── es-ES.json    # Spanish
+│   ├── fr-FR.json    # French
+│   └── ...          # 30+ languages
+│
+├── editor-jotai.ts   # State management setup with Jotai
+├── appState.ts       # Default app state definitions
+├── constants.ts      # Library-specific constants
+├── types.ts          # TypeScript type definitions
+└── utils.ts          # Utility functions
+```
+
+### Key Exports
+
+```typescript
+// Main component
+export { Excalidraw } from './index'
+
+// Utilities
+export {
+  exportToCanvas,
+  exportToBlob,
+  exportToSvg,
+  exportToClipboard,
+  serializeAsJSON,
+  loadFromBlob,
+  loadLibraryFromBlob,
+  // ...
+}
+
+// Constants
+export {
+  FONT_FAMILY,
+  THEME,
+  MIME_TYPES,
+  // ...
+}
+
+// Types
+export type {
+  ExcalidrawProps,
+  ExcalidrawImperativeAPI,
+  ExcalidrawElement,
+  AppState,
+  // ...
+}
+```
+
+### Component Organization
+
+**UI Components** (`components/`):
+- `App.tsx` - Main editor component with all interaction logic
+- `LayerUI.tsx` - UI overlays (menus, sidebars, etc.)
+- Action components - Buttons, toolbars, property panels
+- Dialog components - Modals for export, settings, etc.
+
+**Actions** (`actions/`):
+Each action file exports an action object:
+```typescript
+export const actionZoomIn = {
+  name: "zoomIn",
+  label: "Zoom in",
+  keywords: ["zoom", "magnify"],
+  icon: ZoomInIcon,
+  perform(elements, appState) {
+    return {
+      appState: { zoom: appState.zoom * 1.1 },
+      captureUpdate: false
+    }
+  },
+  keyTest: (event) => event.key === "+" && event.ctrlKey
+}
+```
+
+## @excalidraw/element
+
+**Location:** `packages/element/src/`
+
+Element logic, geometry calculations, and scene management.
+
+### Directory Structure
+
+```
+packages/element/src/
+├── index.ts                   # Main exports
+├── types.ts                   # Element type definitions
+├── Scene.ts                   # Scene data structure
+│
+├── newElement.ts              # Element creation factories
+├── mutateElement.ts           # Immutable element mutations
+├── bumpVersion.ts             # Version management
+│
+├── bounds.ts                  # Bounding box calculations
+├── binding.ts                 # Arrow/connector binding
+├── collision.ts               # Collision detection
+├── textElement.ts             # Text element logic
+├── renderElement.ts           # Canvas rendering
+│
+├── dragElements.ts            # Element dragging
+├── resizeElements.ts          # Element resizing
+├── transformElements.ts       # Transformations
+├── rotateElement.ts          # Rotation
+│
+├── linearElementEditor.ts     # Arrow/line editing
+├── alignment.ts              # Alignment operations
+├── distribute.ts             # Distribution operations
+│
+├── frame.ts                  # Frame elements
+├── groups.ts                 # Element grouping
+├── cropElement.ts            # Image cropping
+│
+├── sizeHelpers.ts            # Size calculations
+├── comparisons.ts            # Element comparison utilities
+├── fractionalIndex.ts        # Ordering system
+└── ...
+```
+
+### Element Types
+
+```typescript
+type ExcalidrawElementType =
+  | "rectangle"
+  | "diamond"
+  | "ellipse"
+  | "arrow"
+  | "line"
+  | "freedraw"
+  | "text"
+  | "image"
+  | "frame"
+  | "embeddable"
+  | "iframe"
+  | "magicframe"
+```
+
+### Key Exports
+
+```typescript
+// Element creation
+export {
+  newElement,
+  newRectangle,
+  newDiamond,
+  newEllipse,
+  newArrow,
+  newLinearElement,
+  newTextElement,
+  newImageElement,
+  // ...
+}
+
+// Element operations
+export {
+  mutateElement,
+  bumpVersion,
+  getElementAbsoluteCoords,
+  getBounds,
+  renderElement,
+  // ...
+}
+
+// Scene management
+export { Scene } from './Scene'
+```
+
+### Element Data Structure
+
+```typescript
+interface ExcalidrawElement {
+  id: string
+  type: ExcalidrawElementType
+  x: number                    // Position
+  y: number
+  width: number                // Dimensions
+  height: number
+  angle: number                // Rotation in radians
+
+  version: number              // For reconciliation
+  versionNonce: number         // For collision detection
+  index: FractionalIndex       // For ordering
+
+  isDeleted: boolean
+  groupIds: GroupId[]
+  frameId: string | null
+  boundElements: BoundElement[]
+  link: string | null
+  locked: boolean
+
+  strokeColor: string
+  backgroundColor: string
+  fillStyle: FillStyle
+  strokeWidth: number
+  strokeStyle: StrokeStyle
+  roughness: number
+  opacity: number
+  roundness: Roundness
+
+  customData?: Record<string, any>
+}
+```
+
+## @excalidraw/common
+
+**Location:** `packages/common/src/`
+
+Shared constants, utilities, and types.
+
+### Directory Structure
+
+```
+packages/common/src/
+├── index.ts                  # Main exports
+├── constants.ts              # Global constants
+├── utils.ts                  # Utility functions
+├── keys.ts                   # Keyboard key mappings
+├── colors.ts                 # Color utilities
+├── font-metadata.ts          # Font information
+├── emitter.ts               # Event emitter
+└── points.ts                # Point utilities
+```
+
+### Key Exports
+
+```typescript
+// Constants
+export const FONT_FAMILY = {
+  Virgil: 1,
+  Helvetica: 2,
+  Cascadia: 3,
+  // ...
+}
+
+export const THEME = {
+  LIGHT: "light",
+  DARK: "dark"
+}
+
+export const MIME_TYPES = {
+  excalidraw: "application/vnd.excalidraw+json",
+  png: "image/png",
+  svg: "image/svg+xml",
+  // ...
+}
+
+// Utilities
+export {
+  isArrowKey,
+  getShortcutKey,
+  normalizeColor,
+  // ...
+}
+```
+
+## @excalidraw/math
+
+**Location:** `packages/math/src/`
+
+Mathematical operations for 2D geometry.
+
+### Directory Structure
+
+```
+packages/math/src/
+├── index.ts                  # Main exports
+├── types.ts                  # Math types (Point, Vector, etc.)
+│
+├── vector.ts                 # 2D vector operations
+├── point.ts                  # Point operations
+├── angle.ts                  # Angle calculations
+│
+├── line.ts                   # Line geometry
+├── segment.ts                # Line segment operations
+├── polygon.ts                # Polygon operations
+├── rectangle.ts              # Rectangle math
+├── ellipse.ts                # Ellipse/circle math
+├── curve.ts                  # Bezier curves
+└── triangle.ts               # Triangle operations
+```
+
+### Key Exports
+
+```typescript
+// Vector operations
+export {
+  vectorAdd,
+  vectorSubtract,
+  vectorScale,
+  vectorDot,
+  vectorCross,
+  vectorMagnitude,
+  vectorNormalize,
+  // ...
+}
+
+// Geometric calculations
+export {
+  pointDistance,
+  pointOnLine,
+  lineIntersection,
+  polygonContainsPoint,
+  rotatePoint,
+  // ...
+}
+
+// Types
+export type {
+  Point,
+  Vector,
+  Line,
+  Rectangle,
+  // ...
+}
+```
+
+## @excalidraw/utils
+
+**Location:** `packages/utils/src/`
+
+Export utilities and helper functions.
+
+### Directory Structure
+
+```
+packages/utils/src/
+├── index.ts                  # Main exports
+├── export.ts                 # Export to various formats
+├── withinBounds.ts          # Bounding box queries
+├── bbox.ts                  # Bounding box utilities
+├── shape.ts                 # Shape utilities
+└── visualdebug.ts           # Debug visualization
+```
+
+### Key Exports
+
+```typescript
+// Export functions
+export {
+  exportToCanvas,
+  exportToBlob,
+  exportToSvg,
+  exportToClipboard,
+  // ...
+}
+
+// Utilities
+export {
+  isElementWithinBounds,
+  getCommonBounds,
+  getBBox,
+  // ...
+}
+```
+
+## Excalidraw App
+
+**Location:** `excalidraw-app/`
+
+The full-featured web application.
+
+### Directory Structure
+
+```
+excalidraw-app/
+├── index.tsx                 # Entry point
+├── App.tsx                   # Main app wrapper (36,000+ lines)
+├── app-jotai.ts             # App-level state
+├── index.html               # HTML template
+├── vite.config.mts          # Vite configuration
+│
+├── collab/                  # Collaboration features
+│   ├── Collab.tsx          # Main collaboration component
+│   ├── Portal.tsx          # Portal infrastructure
+│   ├── CollabError.tsx     # Error handling
+│   └── reconciliation.ts   # Multiplayer reconciliation
+│
+├── components/             # App-specific components
+│   ├── AppFooter.tsx
+│   ├── AppMainMenu.tsx
+│   ├── AppWelcomeScreen.tsx
+│   └── ExportToExcalidrawPlus.tsx
+│
+├── share/                  # Sharing functionality
+│   ├── ShareDialog.tsx
+│   └── ShareLink.tsx
+│
+├── data/                   # Data management
+│   ├── firebase.ts        # Firebase integration
+│   └── localStorage.ts    # Browser storage
+│
+└── app_constants.ts        # App-specific constants
+```
+
+## Package Dependencies
+
+### Internal Dependencies
+
+```
+@excalidraw/excalidraw depends on:
+  - @excalidraw/element
+  - @excalidraw/common
+  - @excalidraw/math
+  - @excalidraw/utils
+
+excalidraw-app depends on:
+  - @excalidraw/excalidraw
+  - (transitively all internal packages)
+```
+
+### External Dependencies
+
+**Core:**
+- react, react-dom (17/18/19)
+- jotai (state management)
+- roughjs (sketchy rendering)
+- perfect-freehand (drawing)
+
+**UI:**
+- @radix-ui/* (accessible UI components)
+- open-color (color palette)
+
+**Utilities:**
+- browser-fs-access (file system)
+- pica (image processing)
+- i18next (internationalization)
+
+## Build Output
+
+Each package produces the following build artifacts:
+
+```
+packages/*/dist/
+├── dev/                      # Development build
+│   ├── excalidraw.js        # ESM module
+│   ├── excalidraw.cjs       # CommonJS module
+│   ├── excalidraw.umd.js    # UMD bundle
+│   └── excalidraw.js.map    # Source maps
+│
+├── prod/                     # Production build (minified)
+│   ├── excalidraw.js
+│   ├── excalidraw.cjs
+│   └── excalidraw.umd.js
+│
+└── types/                    # TypeScript declarations
+    └── index.d.ts
+```
+
+## Path Aliases
+
+TypeScript path aliases for internal imports:
+
+```typescript
+// tsconfig.json
+{
+  "compilerOptions": {
+    "paths": {
+      "@excalidraw/common": ["./packages/common/src/index.ts"],
+      "@excalidraw/element": ["./packages/element/src/index.ts"],
+      "@excalidraw/excalidraw": ["./packages/excalidraw/index.tsx"],
+      "@excalidraw/math": ["./packages/math/src/index.ts"],
+      "@excalidraw/utils": ["./packages/utils/src/index.ts"]
+    }
+  }
+}
+```
+
+This allows clean imports throughout the codebase:
+
+```typescript
+import { FONT_FAMILY } from "@excalidraw/common"
+import { newElement } from "@excalidraw/element"
+import { vectorAdd } from "@excalidraw/math"
+```
+
+## Next Steps
+
+- [State Management](./state-management.mdx) - How state works in Excalidraw
+- [Rendering Pipeline](./rendering-pipeline.mdx) - Canvas rendering details
+- [Element System](./element-system.mdx) - Working with elements

@@ -1,0 +1,647 @@
+# Rendering Pipeline
+
+Excalidraw uses an optimized canvas-based rendering system to deliver smooth performance even with thousands of elements.
+
+## Overview
+
+The rendering pipeline consists of three main layers:
+
+```
+┌─────────────────────────────────────────┐
+│      Static SVG Scene (Export)          │  ← SVG export rendering
+└─────────────────────────────────────────┘
+
+┌─────────────────────────────────────────┐
+│    Interactive Scene (Overlay)          │  ← Selection handles, cursors
+└─────────────────────────────────────────┘
+
+┌─────────────────────────────────────────┐
+│      Static Scene (Background)          │  ← Elements, canvas
+└─────────────────────────────────────────┘
+```
+
+**Location:** `packages/excalidraw/renderer/`
+
+## Canvas Architecture
+
+### Two-Canvas System
+
+Excalidraw uses two HTML5 canvas elements:
+
+1. **Static Canvas** (`staticScene.ts`)
+   - Renders all drawing elements
+   - Cached and only re-rendered when elements change
+   - Optimized for performance
+
+2. **Interactive Canvas** (`interactiveScene.ts`)
+   - Renders selection handles, resize handles, cursors
+   - Re-renders frequently (on every mouse move)
+   - Drawn on top of static canvas
+
+```tsx
+<div className="excalidraw">
+  <canvas className="excalidraw__canvas static" />
+  <canvas className="excalidraw__canvas interactive" />
+</div>
+```
+
+## Render Flow
+
+### 1. Initial Render
+
+When the app loads or elements change:
+
+```
+User Action → State Update → Render Trigger
+                                  ↓
+                           Scene.render()
+                                  ↓
+                 ┌────────────────┴────────────────┐
+                 ↓                                 ↓
+         Static Scene Render              Interactive Scene Render
+         (Background elements)            (Selection handles, UI)
+```
+
+### 2. Render Cycle
+
+```typescript
+// packages/excalidraw/components/App.tsx
+
+useEffect(() => {
+  if (!canvas) return
+
+  // Render static scene
+  renderStaticScene({
+    canvas: staticCanvas,
+    rc: roughCanvas,
+    elements,
+    appState,
+    scale: window.devicePixelRatio
+  })
+
+  // Render interactive scene
+  renderInteractiveScene({
+    canvas: interactiveCanvas,
+    appState,
+    selectedElements,
+    scale: window.devicePixelRatio
+  })
+}, [elements, appState, selectedElements])
+```
+
+## Static Scene Rendering
+
+**File:** `packages/excalidraw/renderer/staticScene.ts`
+
+### Rendering Steps
+
+1. **Clear Canvas**
+```typescript
+const context = canvas.getContext('2d')
+context.clearRect(0, 0, canvas.width, canvas.height)
+```
+
+2. **Apply Transforms**
+```typescript
+context.save()
+context.scale(scale, scale)
+context.translate(appState.scrollX, appState.scrollY)
+```
+
+3. **Render Background**
+```typescript
+// Grid
+if (appState.gridModeEnabled) {
+  renderGrid(context, appState)
+}
+
+// Background color
+context.fillStyle = appState.viewBackgroundColor
+context.fillRect(/* viewport bounds */)
+```
+
+4. **Render Elements**
+```typescript
+for (const element of elements) {
+  if (element.isDeleted) continue
+
+  renderElement(
+    element,
+    context,
+    renderConfig,
+    appState
+  )
+}
+```
+
+5. **Restore Context**
+```typescript
+context.restore()
+```
+
+### Element Rendering
+
+**File:** `packages/excalidraw/element/renderElement.ts`
+
+Each element type has specific rendering logic:
+
+#### Rectangle
+```typescript
+function renderRectangle(
+  element: ExcalidrawRectangleElement,
+  rc: RoughCanvas,
+  context: CanvasRenderingContext2D
+) {
+  const shape = ShapeCache.get(element) || generateRectangleShape(element)
+
+  // Use RoughJS for hand-drawn style
+  rc.draw(shape)
+
+  // Cache for performance
+  ShapeCache.set(element, shape)
+}
+```
+
+#### Arrow
+```typescript
+function renderArrow(
+  element: ExcalidrawArrowElement,
+  context: CanvasRenderingContext2D
+) {
+  // Draw arrow line
+  context.beginPath()
+  for (const point of element.points) {
+    context.lineTo(point[0], point[1])
+  }
+  context.stroke()
+
+  // Draw arrowheads
+  renderArrowhead(context, element)
+}
+```
+
+#### Text
+```typescript
+function renderText(
+  element: ExcalidrawTextElement,
+  context: CanvasRenderingContext2D
+) {
+  context.font = `${element.fontSize}px ${getFontFamily(element.fontFamily)}`
+  context.fillStyle = element.strokeColor
+  context.textAlign = element.textAlign
+
+  // Render each line
+  for (let i = 0; i < element.lines.length; i++) {
+    context.fillText(
+      element.lines[i],
+      element.x,
+      element.y + i * element.lineHeight
+    )
+  }
+}
+```
+
+#### Freedraw
+```typescript
+function renderFreedraw(
+  element: ExcalidrawFreedrawElement,
+  context: CanvasRenderingContext2D
+) {
+  // Use perfect-freehand for smooth strokes
+  const outlinePoints = getStroke(element.points, {
+    size: element.strokeWidth,
+    thinning: 0.6,
+    smoothing: 0.5,
+    streamline: 0.5
+  })
+
+  // Fill path
+  const path = getSvgPathFromStroke(outlinePoints)
+  context.fill(new Path2D(path))
+}
+```
+
+## Interactive Scene Rendering
+
+**File:** `packages/excalidraw/renderer/interactiveScene.ts`
+
+Renders UI overlays and interactions:
+
+### Selection Rectangles
+```typescript
+function renderSelection(
+  context: CanvasRenderingContext2D,
+  selectedElements: ExcalidrawElement[]
+) {
+  const bounds = getCommonBounds(selectedElements)
+
+  context.strokeStyle = '#5e9ed6'
+  context.lineWidth = 1 / appState.zoom.value
+  context.strokeRect(
+    bounds.x,
+    bounds.y,
+    bounds.width,
+    bounds.height
+  )
+}
+```
+
+### Resize Handles
+```typescript
+function renderResizeHandles(
+  context: CanvasRenderingContext2D,
+  element: ExcalidrawElement,
+  zoom: number
+) {
+  const handleSize = 8 / zoom
+
+  // Corner handles
+  const handles = getResizeHandles(element)
+
+  for (const handle of handles) {
+    context.fillStyle = '#fff'
+    context.strokeStyle = '#5e9ed6'
+    context.fillRect(
+      handle.x - handleSize / 2,
+      handle.y - handleSize / 2,
+      handleSize,
+      handleSize
+    )
+    context.strokeRect(/* same */)
+  }
+}
+```
+
+### Transform Handles
+```typescript
+function renderRotateHandle(
+  context: CanvasRenderingContext2D,
+  element: ExcalidrawElement
+) {
+  const center = getElementCenter(element)
+  const handleY = element.y - 40 / zoom
+
+  // Draw rotation handle
+  context.beginPath()
+  context.arc(center.x, handleY, 4 / zoom, 0, Math.PI * 2)
+  context.fill()
+
+  // Draw connecting line
+  context.beginPath()
+  context.moveTo(center.x, element.y)
+  context.lineTo(center.x, handleY)
+  context.stroke()
+}
+```
+
+## RoughJS Integration
+
+Excalidraw uses [RoughJS](https://roughjs.com/) for the hand-drawn aesthetic.
+
+### RoughCanvas Setup
+
+```typescript
+import rough from 'roughjs/bundled/rough.esm'
+
+const roughCanvas = rough.canvas(canvas)
+```
+
+### Shape Generation
+
+```typescript
+function generateRoughShape(element: ExcalidrawRectangleElement) {
+  return roughCanvas.generator.rectangle(
+    element.x,
+    element.y,
+    element.width,
+    element.height,
+    {
+      stroke: element.strokeColor,
+      fill: element.backgroundColor,
+      fillStyle: element.fillStyle, // 'solid', 'hachure', 'cross-hatch'
+      strokeWidth: element.strokeWidth,
+      roughness: element.roughness, // 0 = smooth, 2 = very rough
+      seed: element.seed // Consistent randomness
+    }
+  )
+}
+```
+
+### Shape Caching
+
+Rough shapes are expensive to generate, so they're cached:
+
+```typescript
+class ShapeCache {
+  private static cache = new WeakMap<ExcalidrawElement, Drawable>()
+
+  static get(element: ExcalidrawElement): Drawable | null {
+    return this.cache.get(element) || null
+  }
+
+  static set(element: ExcalidrawElement, shape: Drawable): void {
+    this.cache.set(element, shape)
+  }
+
+  static invalidate(element: ExcalidrawElement): void {
+    this.cache.delete(element)
+  }
+}
+```
+
+Cache is invalidated when element properties change.
+
+## Perfect Freehand Integration
+
+[perfect-freehand](https://github.com/steveruizok/perfect-freehand) creates smooth, pressure-sensitive strokes.
+
+### Usage
+
+```typescript
+import getStroke from 'perfect-freehand'
+
+function renderFreedraw(element: ExcalidrawFreedrawElement) {
+  // Input: array of [x, y, pressure?] points
+  const stroke = getStroke(element.points, {
+    size: element.strokeWidth,
+    thinning: 0.6,      // Pressure sensitivity
+    smoothing: 0.5,     // Curve smoothing
+    streamline: 0.5,    // Streamline input
+    easing: t => t,     // Easing function
+    simulatePressure: true
+  })
+
+  // stroke is array of outline points
+  // Convert to SVG path and render
+  const path = getSvgPathFromStroke(stroke)
+  context.fill(new Path2D(path))
+}
+```
+
+## SVG Export Rendering
+
+**File:** `packages/excalidraw/renderer/staticSvgScene.ts`
+
+Renders the scene to SVG for export:
+
+```typescript
+export function renderStaticSvgScene(
+  elements: ExcalidrawElement[],
+  appState: AppState
+): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+
+  // Set dimensions
+  const bounds = getCommonBounds(elements)
+  svg.setAttribute('width', bounds.width.toString())
+  svg.setAttribute('height', bounds.height.toString())
+  svg.setAttribute('viewBox', `${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`)
+
+  // Render background
+  if (appState.exportBackground) {
+    const rect = document.createElementNS(SVG_NS, 'rect')
+    rect.setAttribute('fill', appState.viewBackgroundColor)
+    svg.appendChild(rect)
+  }
+
+  // Render elements
+  for (const element of elements) {
+    const svgElement = renderElementToSvg(element, appState)
+    svg.appendChild(svgElement)
+  }
+
+  return svg
+}
+```
+
+### Element to SVG
+
+```typescript
+function renderElementToSvg(
+  element: ExcalidrawElement,
+  appState: AppState
+): SVGElement {
+  switch (element.type) {
+    case 'rectangle':
+      return renderRectangleToSvg(element)
+    case 'arrow':
+      return renderArrowToSvg(element)
+    case 'text':
+      return renderTextToSvg(element)
+    // ...
+  }
+}
+
+function renderRectangleToSvg(element: ExcalidrawRectangleElement) {
+  const rect = document.createElementNS(SVG_NS, 'rect')
+  rect.setAttribute('x', element.x.toString())
+  rect.setAttribute('y', element.y.toString())
+  rect.setAttribute('width', element.width.toString())
+  rect.setAttribute('height', element.height.toString())
+  rect.setAttribute('stroke', element.strokeColor)
+  rect.setAttribute('fill', element.backgroundColor)
+  rect.setAttribute('stroke-width', element.strokeWidth.toString())
+  return rect
+}
+```
+
+## Performance Optimizations
+
+### 1. Render Throttling
+
+Rendering is throttled to ~60 FPS:
+
+```typescript
+let rafId: number | null = null
+
+function scheduleRender() {
+  if (rafId) return
+
+  rafId = requestAnimationFrame(() => {
+    render()
+    rafId = null
+  })
+}
+```
+
+### 2. Viewport Culling
+
+Only render elements in the viewport:
+
+```typescript
+function getVisibleElements(
+  elements: ExcalidrawElement[],
+  appState: AppState,
+  canvas: HTMLCanvasElement
+): ExcalidrawElement[] {
+  const viewport = getViewportBounds(appState, canvas)
+
+  return elements.filter(element => {
+    const bounds = getElementBounds(element)
+    return boundsIntersect(bounds, viewport)
+  })
+}
+```
+
+### 3. Shape Caching
+
+RoughJS shapes are cached per element:
+
+```typescript
+// Cache hit - reuse generated shape
+if (ShapeCache.has(element)) {
+  const shape = ShapeCache.get(element)
+  rc.draw(shape)
+  return
+}
+
+// Cache miss - generate and cache
+const shape = generateShape(element)
+ShapeCache.set(element, shape)
+rc.draw(shape)
+```
+
+### 4. Canvas Scaling
+
+Use native resolution for crisp rendering:
+
+```typescript
+const dpr = window.devicePixelRatio || 1
+
+canvas.width = width * dpr
+canvas.height = height * dpr
+canvas.style.width = `${width}px`
+canvas.style.height = `${height}px`
+
+context.scale(dpr, dpr)
+```
+
+### 5. Selective Re-rendering
+
+Only re-render when necessary:
+
+```typescript
+useEffect(() => {
+  const shouldRender = (
+    elementsChanged ||
+    appStateChanged ||
+    selectedElementsChanged
+  )
+
+  if (shouldRender) {
+    renderScene()
+  }
+}, [elements, appState, selectedElements])
+```
+
+## Render Configuration
+
+```typescript
+type RenderConfig = {
+  // Canvas rendering
+  canvasBackgroundColor: string
+  viewBackgroundColor: string
+  gridSize: number | null
+  zoom: { value: number }
+  scroll: { x: number, y: number }
+
+  // Element rendering
+  renderScrollbars: boolean
+  renderSelection: boolean
+  renderGrid: boolean
+
+  // Export options
+  exportWithDarkMode: boolean
+  exportBackground: boolean
+  exportPadding: number
+}
+```
+
+## Debug Visualization
+
+Excalidraw includes debug rendering for development:
+
+```typescript
+// packages/excalidraw/utils/visualdebug.ts
+
+export function renderDebugBounds(
+  context: CanvasRenderingContext2D,
+  element: ExcalidrawElement
+) {
+  const bounds = getElementBounds(element)
+
+  context.save()
+  context.strokeStyle = 'red'
+  context.lineWidth = 1
+  context.strokeRect(
+    bounds.x,
+    bounds.y,
+    bounds.width,
+    bounds.height
+  )
+  context.restore()
+}
+
+// Enable with
+if (import.meta.env.DEV) {
+  renderDebugBounds(context, element)
+}
+```
+
+## Best Practices
+
+### 1. Minimize Canvas Operations
+
+Canvas operations are expensive:
+
+```typescript
+// ❌ Multiple operations
+for (const element of elements) {
+  context.save()
+  renderElement(element, context)
+  context.restore()
+}
+
+// ✅ Batch operations
+context.save()
+for (const element of elements) {
+  renderElement(element, context)
+}
+context.restore()
+```
+
+### 2. Use Transforms for Positioning
+
+Instead of calculating coordinates, use canvas transforms:
+
+```typescript
+// ✅ Use transforms
+context.save()
+context.translate(element.x, element.y)
+context.rotate(element.angle)
+renderElementShape(element, context)
+context.restore()
+```
+
+### 3. Cache Complex Paths
+
+```typescript
+// Cache Path2D objects
+const pathCache = new WeakMap<ExcalidrawElement, Path2D>()
+
+function getElementPath(element: ExcalidrawElement): Path2D {
+  if (pathCache.has(element)) {
+    return pathCache.get(element)
+  }
+
+  const path = generatePath(element)
+  pathCache.set(element, path)
+  return path
+}
+```
+
+## Next Steps
+
+- [Element System](./element-system.mdx) - Understanding element structure
+- [State Management](./state-management.mdx) - How rendering connects to state
+- [Performance Guide](./performance.mdx) - Advanced optimization techniques

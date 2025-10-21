@@ -1,0 +1,708 @@
+# Element System
+
+Elements are the core building blocks of Excalidraw. This guide explains how elements work, how they're created, modified, and managed.
+
+## Element Types
+
+**Location:** `packages/element/src/types.ts`
+
+Excalidraw supports the following element types:
+
+```typescript
+type ExcalidrawElementType =
+  | "rectangle"      // Rectangle shape
+  | "diamond"        // Diamond/rhombus shape
+  | "ellipse"        // Circle/ellipse shape
+  | "arrow"          // Arrow connector
+  | "line"           // Simple line
+  | "freedraw"       // Freehand drawing
+  | "text"           // Text element
+  | "image"          // Image element
+  | "frame"          // Frame/artboard container
+  | "embeddable"     // Embedded content (YouTube, etc.)
+  | "iframe"         // Generic iframe
+  | "magicframe"     // AI-generated frame
+```
+
+## Element Structure
+
+### Base Element Interface
+
+All elements share a common base structure:
+
+```typescript
+interface ExcalidrawElement {
+  // Identity
+  id: string                    // Unique identifier
+  type: ExcalidrawElementType   // Element type
+
+  // Position & Dimensions
+  x: number                     // X coordinate
+  y: number                     // Y coordinate
+  width: number                 // Width
+  height: number                // Height
+  angle: number                 // Rotation angle in radians
+
+  // Versioning (for collaboration)
+  version: number               // Increments on each change
+  versionNonce: number          // Random number for tie-breaking
+
+  // Ordering
+  index: FractionalIndex        // Position in z-order
+
+  // State
+  isDeleted: boolean            // Soft delete flag
+
+  // Relationships
+  groupIds: readonly GroupId[]  // Groups this element belongs to
+  frameId: string | null        // Parent frame ID
+  boundElements: BoundElement[] | null  // Elements bound to this one
+
+  // Metadata
+  link: string | null           // Hyperlink URL
+  locked: boolean               // Lock from editing
+  customData?: Record<string, any>  // Custom data
+
+  // Visual Properties
+  strokeColor: string           // Stroke color
+  backgroundColor: string       // Fill color
+  fillStyle: FillStyle          // Fill pattern
+  strokeWidth: number           // Stroke width
+  strokeStyle: StrokeStyle      // Stroke pattern
+  roughness: number             // Hand-drawn roughness (0-2)
+  opacity: number               // Opacity (0-100)
+  roundness: Roundness | null   // Corner roundness
+}
+```
+
+### Fill Styles
+
+```typescript
+type FillStyle =
+  | "solid"        // Solid fill
+  | "hachure"      // Parallel lines
+  | "cross-hatch"  // Crossed lines
+  | "zigzag"       // Zigzag pattern
+  | "dots"         // Dot pattern
+```
+
+### Stroke Styles
+
+```typescript
+type StrokeStyle =
+  | "solid"   // Solid line
+  | "dashed"  // Dashed line
+  | "dotted"  // Dotted line
+```
+
+## Specific Element Types
+
+### Rectangle Element
+
+```typescript
+interface ExcalidrawRectangleElement extends ExcalidrawElement {
+  type: "rectangle"
+  // Uses base x, y, width, height
+}
+```
+
+### Arrow Element
+
+```typescript
+interface ExcalidrawArrowElement extends ExcalidrawElement {
+  type: "arrow"
+  points: readonly Point[]      // Path points
+  lastCommittedPoint: Point | null
+
+  // Start/end bindings
+  startBinding: PointBinding | null
+  endBinding: PointBinding | null
+
+  // Arrowhead types
+  startArrowhead: Arrowhead | null
+  endArrowhead: Arrowhead | null
+
+  // Elbow arrows
+  elbowed: boolean
+}
+
+type Point = readonly [number, number]
+
+interface PointBinding {
+  elementId: string             // ID of bound element
+  focus: number                 // Position on element edge (0-1)
+  gap: number                   // Gap from element
+  fixedPoint: Point | null      // Fixed attachment point
+}
+
+type Arrowhead =
+  | "arrow"     // Standard arrow
+  | "bar"       // Bar/line end
+  | "dot"       // Dot end
+  | "triangle"  // Triangle arrowhead
+```
+
+### Text Element
+
+```typescript
+interface ExcalidrawTextElement extends ExcalidrawElement {
+  type: "text"
+  text: string                  // Text content
+  fontSize: number              // Font size
+  fontFamily: FontFamilyValues  // Font family
+  textAlign: TextAlign          // Horizontal alignment
+  verticalAlign: VerticalAlign  // Vertical alignment
+  containerId: string | null    // Container element ID
+  originalText: string          // Original text before wrapping
+  lineHeight: number            // Line height multiplier
+  baseline: number              // Text baseline
+}
+
+type FontFamilyValues = 1 | 2 | 3 | 4 | 5  // Virgil, Helvetica, Cascadia, etc.
+type TextAlign = "left" | "center" | "right"
+type VerticalAlign = "top" | "middle" | "bottom"
+```
+
+### Freedraw Element
+
+```typescript
+interface ExcalidrawFreedrawElement extends ExcalidrawElement {
+  type: "freedraw"
+  points: readonly Point[]              // Drawing path points
+  pressures: readonly number[]          // Pressure values (0-1)
+  simulatePressure: boolean             // Use simulated pressure
+  lastCommittedPoint: Point | null
+}
+```
+
+### Image Element
+
+```typescript
+interface ExcalidrawImageElement extends ExcalidrawElement {
+  type: "image"
+  fileId: FileId                // Reference to binary file
+  status: "pending" | "saved" | "error"
+  scale: [number, number]       // Image scaling
+  crop: ImageCrop | null        // Crop region
+}
+
+interface ImageCrop {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+```
+
+### Frame Element
+
+```typescript
+interface ExcalidrawFrameElement extends ExcalidrawElement {
+  type: "frame"
+  name: string | null           // Frame name
+}
+```
+
+## Element Creation
+
+**Location:** `packages/element/src/newElement.ts`
+
+### Creating Elements
+
+Elements are created using factory functions:
+
+```typescript
+import { newElement, newRectangle, newTextElement } from "@excalidraw/element"
+
+// Generic element creation
+const element = newElement({
+  type: "rectangle",
+  x: 100,
+  y: 100,
+  width: 200,
+  height: 150,
+  strokeColor: "#000000",
+  backgroundColor: "#ffffff"
+})
+
+// Type-specific creation
+const rectangle = newRectangle({
+  x: 100,
+  y: 100,
+  width: 200,
+  height: 150
+})
+
+const text = newTextElement({
+  x: 100,
+  y: 100,
+  text: "Hello World",
+  fontSize: 20,
+  fontFamily: FONT_FAMILY.Virgil
+})
+```
+
+### Default Values
+
+Elements are created with sensible defaults:
+
+```typescript
+const DEFAULT_ELEMENT_PROPS = {
+  strokeColor: "#000000",
+  backgroundColor: "transparent",
+  fillStyle: "hachure",
+  strokeWidth: 1,
+  strokeStyle: "solid",
+  roughness: 1,
+  opacity: 100,
+  angle: 0,
+  locked: false,
+  roundness: null,
+  isDeleted: false,
+  groupIds: [],
+  frameId: null,
+  boundElements: null,
+  link: null
+}
+```
+
+## Element Mutation
+
+**Location:** `packages/element/src/mutateElement.ts`
+
+### Immutable Updates
+
+Elements are immutable. Changes create new versions:
+
+```typescript
+import { mutateElement } from "@excalidraw/element"
+
+// ❌ Wrong - direct mutation
+element.x = 200
+element.y = 300
+
+// ✅ Correct - immutable update
+mutateElement(element, {
+  x: 200,
+  y: 300
+})
+```
+
+### How It Works
+
+```typescript
+export function mutateElement<TElement extends ExcalidrawElement>(
+  element: TElement,
+  updates: Partial<TElement>,
+  informMutation = true
+): TElement {
+  // Create new version
+  Object.assign(element, updates)
+
+  // Increment version for collaboration
+  if (informMutation) {
+    element.version++
+    element.versionNonce = randomInteger()
+  }
+
+  // Invalidate caches
+  ShapeCache.delete(element)
+
+  return element
+}
+```
+
+### Batch Updates
+
+For multiple properties, use a single `mutateElement` call:
+
+```typescript
+// ❌ Multiple mutations
+mutateElement(element, { x: 200 })
+mutateElement(element, { y: 300 })
+mutateElement(element, { width: 400 })
+
+// ✅ Single batched mutation
+mutateElement(element, {
+  x: 200,
+  y: 300,
+  width: 400
+})
+```
+
+## Element Operations
+
+### Bounds Calculation
+
+**Location:** `packages/element/src/bounds.ts`
+
+```typescript
+import { getElementAbsoluteCoords, getBounds } from "@excalidraw/element"
+
+// Get absolute coordinates
+const [x1, y1, x2, y2] = getElementAbsoluteCoords(element)
+
+// Get bounding box
+const bounds = getBounds(element)
+// bounds = { x, y, width, height }
+
+// Get bounds for multiple elements
+const commonBounds = getCommonBounds(elements)
+```
+
+### Hit Testing
+
+**Location:** `packages/element/src/collision.ts`
+
+```typescript
+import { isPointInElement, isPointInShape } from "@excalidraw/element"
+
+// Check if point is in element bounds
+const inBounds = isPointInElement(element, x, y)
+
+// Check if point is in actual shape
+const inShape = isPointInShape(element, x, y)
+```
+
+### Transformations
+
+**Location:** `packages/element/src/transformElements.ts`
+
+```typescript
+import { transformElements } from "@excalidraw/element"
+
+// Move elements
+const movedElements = transformElements(elements, {
+  x: 50,  // Translate by 50px in x
+  y: 100  // Translate by 100px in y
+})
+
+// Resize elements
+const resizedElements = transformElements(elements, {
+  scale: [1.5, 1.5]  // Scale by 1.5x
+})
+
+// Rotate elements
+const rotatedElements = transformElements(elements, {
+  angle: Math.PI / 4  // Rotate 45 degrees
+})
+```
+
+## Element Relationships
+
+### Grouping
+
+**Location:** `packages/element/src/groups.ts`
+
+```typescript
+import { addToGroup, removeFromGroup } from "@excalidraw/element"
+
+// Add element to group
+mutateElement(element, {
+  groupIds: [...element.groupIds, groupId]
+})
+
+// Get all elements in group
+const groupElements = elements.filter(el =>
+  el.groupIds.includes(groupId)
+)
+
+// Get selected groups
+const selectedGroupIds = getSelectedGroupIds(appState)
+```
+
+### Frames
+
+**Location:** `packages/element/src/frame.ts`
+
+```typescript
+import { getFrameElements, isElementInFrame } from "@excalidraw/element"
+
+// Get elements in frame
+const frameElements = getFrameElements(elements, frameId)
+
+// Check if element is in frame
+const inFrame = isElementInFrame(element, frameElement)
+
+// Add element to frame
+mutateElement(element, {
+  frameId: frame.id
+})
+```
+
+### Binding (Arrows)
+
+**Location:** `packages/element/src/binding.ts`
+
+```typescript
+import { bindTextToContainer, getArrowBindings } from "@excalidraw/element"
+
+// Bind arrow to element
+const arrowElement = newArrow({
+  startBinding: {
+    elementId: startElement.id,
+    focus: 0.5,
+    gap: 10
+  },
+  endBinding: {
+    elementId: endElement.id,
+    focus: 0.5,
+    gap: 10
+  }
+})
+
+// Get elements bound to this element
+const boundElements = element.boundElements || []
+
+// Update bound element positions when element moves
+updateBoundElements(element, elements)
+```
+
+### Container Text
+
+Text can be bound to shapes:
+
+```typescript
+import { getBoundTextElement } from "@excalidraw/element"
+
+// Get text bound to container
+const text = getBoundTextElement(containerElement, elements)
+
+// Bind text to container
+mutateElement(textElement, {
+  containerId: containerElement.id
+})
+
+mutateElement(containerElement, {
+  boundElements: [
+    ...(containerElement.boundElements || []),
+    { id: textElement.id, type: "text" }
+  ]
+})
+```
+
+## Element Ordering
+
+### Fractional Indexing
+
+**Location:** `packages/element/src/fractionalIndex.ts`
+
+Elements use fractional indices for z-order:
+
+```typescript
+type FractionalIndex = string  // e.g., "a0", "a1", "a0V"
+
+// Generate index between two elements
+const newIndex = generateIndex(
+  lowerElement.index,    // "a0"
+  higherElement.index    // "a2"
+)
+// newIndex = "a1"
+
+// Sort elements by index
+const sortedElements = elements.sort((a, b) =>
+  a.index.localeCompare(b.index)
+)
+```
+
+### Bring to Front / Send to Back
+
+```typescript
+import { moveElement } from "@excalidraw/element"
+
+// Bring to front
+const frontIndex = generateIndex(
+  elements[elements.length - 1].index,
+  null
+)
+mutateElement(element, { index: frontIndex })
+
+// Send to back
+const backIndex = generateIndex(
+  null,
+  elements[0].index
+)
+mutateElement(element, { index: backIndex })
+```
+
+## Element Validation
+
+### Type Guards
+
+```typescript
+import {
+  isTextElement,
+  isArrowElement,
+  isLinearElement,
+  isFreeDrawElement,
+  isImageElement
+} from "@excalidraw/element"
+
+if (isTextElement(element)) {
+  // TypeScript knows element is ExcalidrawTextElement
+  console.log(element.text)
+}
+
+if (isArrowElement(element)) {
+  // TypeScript knows element is ExcalidrawArrowElement
+  console.log(element.startBinding)
+}
+```
+
+### Element Validation
+
+```typescript
+function validateElement(element: ExcalidrawElement): boolean {
+  // Check required properties
+  if (!element.id || !element.type) return false
+
+  // Check dimensions
+  if (element.width < 0 || element.height < 0) return false
+
+  // Type-specific validation
+  if (isTextElement(element) && !element.text) return false
+
+  return true
+}
+```
+
+## Scene Management
+
+**Location:** `packages/element/src/Scene.ts`
+
+The Scene class manages the element collection:
+
+```typescript
+import { Scene } from "@excalidraw/element"
+
+const scene = new Scene()
+
+// Add elements
+scene.replaceAllElements([element1, element2, element3])
+
+// Get elements
+const elements = scene.getElements()
+const nonDeletedElements = scene.getNonDeletedElements()
+
+// Get specific element
+const element = scene.getElement(elementId)
+
+// Update element
+scene.replaceElement(elementId, updatedElement)
+
+// Delete element (soft delete)
+mutateElement(element, { isDeleted: true })
+```
+
+## Best Practices
+
+### 1. Always Use Immutable Updates
+
+```typescript
+// ❌ Direct mutation
+element.x = 100
+
+// ✅ Immutable update
+mutateElement(element, { x: 100 })
+```
+
+### 2. Batch Property Updates
+
+```typescript
+// ❌ Multiple mutations
+mutateElement(element, { x: 100 })
+mutateElement(element, { y: 200 })
+
+// ✅ Single mutation
+mutateElement(element, { x: 100, y: 200 })
+```
+
+### 3. Use Type Guards
+
+```typescript
+// ✅ Type-safe element access
+if (isTextElement(element)) {
+  // TypeScript knows element.text exists
+  element.text.toUpperCase()
+}
+```
+
+### 4. Respect Element Relationships
+
+```typescript
+// When moving a container, update bound text
+if (element.boundElements) {
+  for (const bound of element.boundElements) {
+    if (bound.type === "text") {
+      const textElement = scene.getElement(bound.id)
+      if (textElement) {
+        updateBoundTextPosition(textElement, element)
+      }
+    }
+  }
+}
+```
+
+### 5. Handle Deletion Properly
+
+```typescript
+// ❌ Remove from array (breaks undo/redo)
+const index = elements.indexOf(element)
+elements.splice(index, 1)
+
+// ✅ Soft delete (supports undo/redo)
+mutateElement(element, { isDeleted: true })
+
+// Filter out deleted elements when rendering
+const visibleElements = elements.filter(el => !el.isDeleted)
+```
+
+## Common Patterns
+
+### Creating and Adding an Element
+
+```typescript
+// 1. Create element
+const element = newRectangle({
+  x: 100,
+  y: 100,
+  width: 200,
+  height: 150
+})
+
+// 2. Add to scene
+const newElements = [...elements, element]
+
+// 3. Update state
+setElements(newElements)
+```
+
+### Updating Selected Elements
+
+```typescript
+const selectedIds = appState.selectedElementIds
+
+const updatedElements = elements.map(el =>
+  selectedIds[el.id]
+    ? mutateElement(el, { strokeColor: "#ff0000" }, false)
+    : el
+)
+
+setElements(updatedElements)
+```
+
+### Finding Elements at Point
+
+```typescript
+function getElementsAtPoint(x: number, y: number) {
+  return elements.filter(el =>
+    !el.isDeleted && isPointInShape(el, x, y)
+  )
+}
+```
+
+## Next Steps
+
+- [Rendering Pipeline](./rendering-pipeline.mdx) - How elements are rendered
+- [State Management](./state-management.mdx) - Managing element state
+- [Collaboration](./collaboration.mdx) - Element synchronization

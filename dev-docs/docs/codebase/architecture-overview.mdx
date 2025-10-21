@@ -1,0 +1,322 @@
+# Architecture Overview
+
+Excalidraw is a sophisticated whiteboard application built with React, organized as a monorepo with a clear separation between the core library and the application.
+
+## High-Level Architecture
+
+```
+┌─────────────────────────────────────────────────────────┐
+│              Excalidraw Application                      │
+│                (excalidraw.com)                         │
+│  ┌───────────────────────────────────────────────────┐  │
+│  │  Collaboration, PWA, Cloud Storage, Sharing      │  │
+│  └───────────────────────────────────────────────────┘  │
+└──────────────────┬──────────────────────────────────────┘
+                   │ uses
+┌──────────────────▼──────────────────────────────────────┐
+│           @excalidraw/excalidraw Library                │
+│  ┌───────────────────────────────────────────────────┐  │
+│  │  React Components, Actions, Rendering, State    │  │
+│  └───────────────────────────────────────────────────┘  │
+└────┬─────────┬──────────┬──────────┬──────────┬─────────┘
+     │         │          │          │          │
+     ▼         ▼          ▼          ▼          ▼
+┌─────────┬─────────┬─────────┬─────────┬──────────┐
+│@excali- │@excali- │@excali- │@excali- │Third-    │
+│draw/    │draw/    │draw/    │draw/    │party     │
+│common   │element  │math     │utils    │libraries │
+└─────────┴─────────┴─────────┴─────────┴──────────┘
+```
+
+## Core Packages
+
+### [@excalidraw/excalidraw](https://www.npmjs.com/package/@excalidraw/excalidraw)
+
+**Location:** `packages/excalidraw/`
+
+The main React component library published to npm. This is the core of Excalidraw that can be embedded in any React application.
+
+**Responsibilities:**
+- React UI components and editor
+- User interaction handling (mouse, keyboard, touch)
+- Canvas rendering and scene management
+- Actions system (undo/redo, copy/paste, etc.)
+- State management (Jotai-based)
+- Data serialization and persistence
+- Export functionality (PNG, SVG, clipboard)
+- Internationalization (i18n)
+
+**Key Files:**
+- `index.tsx` - Main export and entry point
+- `components/App.tsx` - Main application component (11,500+ lines)
+- `editor-jotai.ts` - State management setup
+- `appState.ts` - Application state definitions
+
+### @excalidraw/element
+
+**Location:** `packages/element/src/`
+
+Element logic, geometry, and scene management. This package handles everything related to individual drawing elements.
+
+**Responsibilities:**
+- Element type definitions (rectangle, arrow, text, etc.)
+- Element creation and mutation
+- Geometric calculations (bounds, collision detection)
+- Element rendering to canvas
+- Binding logic (arrow connections)
+- Alignment and distribution
+- Grouping and framing
+
+**Key Exports:**
+- `newElement()`, `mutateElement()` - Element lifecycle
+- `renderElement()` - Canvas rendering
+- `getBounds()` - Bounding box calculations
+- Element types and interfaces
+
+### @excalidraw/common
+
+**Location:** `packages/common/src/`
+
+Shared constants, utilities, and types used across all packages.
+
+**Responsibilities:**
+- Global constants (fonts, colors, themes)
+- Keyboard key mappings
+- Common utility functions
+- Point and coordinate utilities
+- Event emitter patterns
+
+**Key Exports:**
+- `FONT_FAMILY`, `THEME`, `MIME_TYPES` constants
+- Keyboard utilities
+- Color palette utilities
+- Point transformations
+
+### @excalidraw/math
+
+**Location:** `packages/math/src/`
+
+Mathematical operations for 2D geometry.
+
+**Responsibilities:**
+- Vector mathematics
+- Geometric calculations (angles, lines, curves)
+- Polygon operations
+- Rectangle and ellipse math
+
+**Key Modules:**
+- `vector.ts` - 2D vector operations
+- `angle.ts` - Angle calculations
+- `polygon.ts` - Polygon utilities
+- `curve.ts` - Bezier curves and splines
+
+### @excalidraw/utils
+
+**Location:** `packages/utils/src/`
+
+Export utilities and helper functions.
+
+**Responsibilities:**
+- Export to various formats (PNG, SVG, clipboard)
+- Bounding box queries
+- Shape utilities
+- Debug visualization
+
+**Key Exports:**
+- `exportToCanvas()`, `exportToBlob()`, `exportToSvg()`
+- `withinBounds()` - Spatial queries
+- Visual debugging tools
+
+## Excalidraw App
+
+**Location:** `excalidraw-app/`
+
+The full-featured web application hosted at [excalidraw.com](https://excalidraw.com).
+
+**Additional Features:**
+- Real-time collaboration (multiplayer)
+- End-to-end encryption
+- PWA support (works offline)
+- Cloud storage integration
+- Shareable links
+- Local-first autosave
+
+**Key Components:**
+- `App.tsx` - Application wrapper
+- `collab/` - Collaboration infrastructure
+- `components/` - App-specific UI components
+- `data/` - Cloud storage and sharing
+
+## Technology Stack
+
+### Core Technologies
+- **React** 17/18/19 - UI framework
+- **TypeScript** - Type safety (strict mode)
+- **Jotai** - State management
+- **Canvas API** - Drawing and rendering
+
+### Rendering Libraries
+- **roughjs** - Hand-drawn style rendering
+- **perfect-freehand** - Smooth freehand drawing
+- **Pica** - Image resizing and compression
+
+### UI Libraries
+- **Radix UI** - Accessible UI primitives
+- **Open Color** - Color palette system
+
+### Build Tools
+- **Vite** - Development server and app bundling
+- **esbuild** - Fast package bundling
+- **Yarn Workspaces** - Monorepo management
+
+### Testing
+- **Vitest** - Unit and integration testing
+- **Testing Library** - React component testing
+
+## Key Architectural Patterns
+
+### Component-Based Architecture
+
+The application is built with React components following a clear hierarchy:
+
+```
+ExcalidrawBase
+  ├── EditorJotaiProvider (state management)
+  ├── InitializeApp (initialization)
+  └── App (main component)
+       ├── Canvas components
+       ├── UI components (sidebars, menus, dialogs)
+       └── Action handlers
+```
+
+### Atomic State Management
+
+Excalidraw uses Jotai for state management, which provides:
+- Atomic state updates
+- Scoped atoms for component isolation
+- Performance optimizations through selective re-renders
+- Simple API similar to React's useState
+
+### Actions System
+
+User interactions are processed through an actions system:
+
+1. User triggers action (click, keyboard shortcut, menu item)
+2. Action handler processes the request
+3. Action returns updated elements and/or app state
+4. State updates trigger re-render
+
+```typescript
+type ActionResult = {
+  elements?: ExcalidrawElement[]
+  appState?: Partial<AppState>
+  files?: BinaryFiles
+  captureUpdate: boolean
+}
+```
+
+### Immutable Data Updates
+
+All element modifications use immutable updates:
+- Elements are never mutated directly
+- `mutateElement()` creates new element versions
+- Version numbering enables conflict resolution
+- Supports undo/redo and collaboration
+
+### Canvas Rendering
+
+Two-layer rendering system:
+1. **Static Scene** - Background elements (cached for performance)
+2. **Interactive Scene** - Selection handles, cursors, real-time feedback
+
+### Data Serialization
+
+Excalidraw uses a JSON-based format (`.excalidraw` files):
+```typescript
+{
+  type: "excalidraw",
+  version: number,
+  source: "https://excalidraw.com",
+  elements: ExcalidrawElement[],
+  appState: AppState,
+  files: BinaryFiles
+}
+```
+
+## Design Principles
+
+### Library-First Design
+
+The core `@excalidraw/excalidraw` package is designed to be embedded in any application:
+- Minimal dependencies
+- Customizable through props
+- No assumptions about hosting environment
+- Clean separation from app-specific features
+
+### Performance-Focused
+
+- Canvas rendering optimizations
+- Lazy loading of components
+- Efficient re-rendering through state management
+- Web Workers for heavy computations
+
+### Accessibility
+
+- Keyboard navigation support
+- Screen reader compatibility
+- High contrast themes
+- Customizable UI
+
+### Collaboration-Ready
+
+- Operational transformation for conflict resolution
+- Fractional indexing for element ordering
+- Version-based reconciliation
+- Offline-first architecture
+
+## Development Workflow
+
+### Monorepo Structure
+
+```
+excalidraw/
+├── packages/
+│   ├── excalidraw/     # Main library
+│   ├── common/         # Shared utilities
+│   ├── element/        # Element logic
+│   ├── math/          # Math utilities
+│   └── utils/         # Export utilities
+├── excalidraw-app/    # Web application
+├── examples/          # Integration examples
+└── dev-docs/          # Documentation (this site)
+```
+
+### Package Dependencies
+
+```
+excalidraw-app → @excalidraw/excalidraw → @excalidraw/element
+                                        → @excalidraw/common
+                                        → @excalidraw/math
+                                        → @excalidraw/utils
+```
+
+### Build System
+
+- **Packages** - Built with esbuild (fast, ESM output)
+- **App** - Built with Vite (optimized for development)
+- **TypeScript** - Compiled with path aliases for internal imports
+
+### Testing Strategy
+
+- Unit tests for utilities and helpers
+- Integration tests for actions and components
+- Coverage thresholds: 60% lines, 70% branches
+- Snapshot testing for UI components
+
+## Next Steps
+
+- [Package Structure](./package-structure.mdx) - Detailed package organization
+- [State Management](./state-management.mdx) - How state works in Excalidraw
+- [Rendering Pipeline](./rendering-pipeline.mdx) - Canvas rendering details
+- [Element System](./element-system.mdx) - Working with elements
+- [Collaboration](./collaboration.mdx) - Multiplayer architecture

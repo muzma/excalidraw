@@ -1,0 +1,831 @@
+# Build and Tooling
+
+Excalidraw uses modern build tools and development infrastructure for an efficient development experience.
+
+## Build System Overview
+
+The monorepo uses different build tools for different purposes:
+
+- **Packages** - Built with esbuild (fast, efficient bundling)
+- **App** - Built with Vite (modern dev server with HMR)
+- **Package Manager** - Yarn Workspaces (monorepo management)
+
+## Package Manager
+
+### Yarn Workspaces
+
+**Configuration:** `package.json` (root)
+
+```json
+{
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "excalidraw-app"
+  ]
+}
+```
+
+### Key Commands
+
+```bash
+# Install dependencies
+yarn install
+
+# Run scripts in all workspaces
+yarn workspaces run build
+
+# Run script in specific workspace
+yarn workspace @excalidraw/excalidraw build
+
+# Add dependency to workspace
+yarn workspace @excalidraw/excalidraw add react
+
+# Add dev dependency to root
+yarn add -D -W typescript
+```
+
+## Package Building
+
+**Location:** `scripts/buildPackage.js`
+
+### esbuild Configuration
+
+Packages are built with esbuild for speed and bundle size optimization:
+
+```javascript
+// scripts/buildPackage.js
+const esbuild = require('esbuild')
+
+await esbuild.build({
+  entryPoints: ['./index.tsx'],
+  bundle: true,
+  format: 'esm',
+  outfile: 'dist/excalidraw.js',
+
+  // External dependencies (not bundled)
+  external: [
+    'react',
+    'react-dom',
+    '@excalidraw/common',
+    '@excalidraw/element',
+    '@excalidraw/math',
+    '@excalidraw/utils'
+  ],
+
+  // Source maps for debugging
+  sourcemap: true,
+
+  // Minification for production
+  minify: process.env.NODE_ENV === 'production',
+
+  // Tree shaking
+  treeShaking: true,
+
+  // Target ES2020
+  target: 'es2020'
+})
+```
+
+### Build Output
+
+Each package generates multiple build artifacts:
+
+```
+packages/excalidraw/dist/
+├── dev/
+│   ├── excalidraw.js          # ESM module (development)
+│   ├── excalidraw.cjs         # CommonJS module
+│   ├── excalidraw.umd.js      # UMD bundle (browser)
+│   └── excalidraw.js.map      # Source map
+│
+├── prod/
+│   ├── excalidraw.js          # ESM module (minified)
+│   ├── excalidraw.cjs         # CommonJS module (minified)
+│   └── excalidraw.umd.js      # UMD bundle (minified)
+│
+└── types/
+    └── index.d.ts             # TypeScript declarations
+```
+
+### Build Scripts
+
+**Package-level scripts:**
+
+```bash
+# Build single package
+cd packages/excalidraw
+yarn build
+
+# Build all packages
+yarn build:packages
+
+# Build in watch mode
+yarn build:watch
+```
+
+**Build pipeline:**
+
+```javascript
+// packages/excalidraw/package.json
+{
+  "scripts": {
+    "build": "node ../../scripts/buildPackage.js",
+    "build:watch": "node ../../scripts/buildPackage.js --watch",
+    "build:dev": "NODE_ENV=development node ../../scripts/buildPackage.js",
+    "build:prod": "NODE_ENV=production node ../../scripts/buildPackage.js"
+  }
+}
+```
+
+## App Building
+
+**Location:** `excalidraw-app/vite.config.mts`
+
+### Vite Configuration
+
+```typescript
+// excalidraw-app/vite.config.mts
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [react()],
+
+  // Development server
+  server: {
+    port: 3000,
+    open: true
+  },
+
+  // Build options
+  build: {
+    outDir: 'dist',
+    sourcemap: true,
+
+    // Rollup options
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          // Code splitting
+          vendor: ['react', 'react-dom'],
+          rough: ['roughjs'],
+          jotai: ['jotai']
+        }
+      }
+    },
+
+    // Bundle size limits
+    chunkSizeWarningLimit: 1000
+  },
+
+  // Path resolution
+  resolve: {
+    alias: {
+      '@excalidraw/excalidraw': '/packages/excalidraw',
+      '@excalidraw/common': '/packages/common/src',
+      '@excalidraw/element': '/packages/element/src',
+      '@excalidraw/math': '/packages/math/src',
+      '@excalidraw/utils': '/packages/utils/src'
+    }
+  },
+
+  // Environment variables
+  define: {
+    'import.meta.env.VITE_APP_VERSION': JSON.stringify(process.env.npm_package_version)
+  }
+})
+```
+
+### Development Server
+
+```bash
+# Start dev server
+yarn start
+
+# Start with specific port
+yarn start --port 8080
+
+# Start with host binding
+yarn start --host 0.0.0.0
+```
+
+**Features:**
+- Hot Module Replacement (HMR)
+- Fast refresh for React
+- Instant server start
+- Optimized dependency pre-bundling
+
+### Production Build
+
+```bash
+# Build for production
+yarn build
+
+# Build and preview
+yarn build && yarn preview
+
+# Build with custom base path
+yarn build --base=/my-app/
+```
+
+## TypeScript
+
+### Configuration
+
+**Root:** `tsconfig.json`
+
+```json
+{
+  "compilerOptions": {
+    // Strict type checking
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "strictFunctionTypes": true,
+
+    // Module resolution
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+
+    // Target
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+
+    // Output
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+
+    // Path aliases
+    "baseUrl": ".",
+    "paths": {
+      "@excalidraw/common": ["./packages/common/src/index.ts"],
+      "@excalidraw/element": ["./packages/element/src/index.ts"],
+      "@excalidraw/excalidraw": ["./packages/excalidraw/index.tsx"],
+      "@excalidraw/math": ["./packages/math/src/index.ts"],
+      "@excalidraw/utils": ["./packages/utils/src/index.ts"]
+    }
+  },
+
+  "include": [
+    "packages/*/src/**/*",
+    "packages/excalidraw/**/*",
+    "excalidraw-app/**/*"
+  ],
+
+  "exclude": [
+    "node_modules",
+    "dist",
+    "build"
+  ]
+}
+```
+
+### Type Checking
+
+```bash
+# Type check all packages
+yarn test:typecheck
+
+# Type check specific package
+yarn workspace @excalidraw/excalidraw tsc --noEmit
+
+# Watch mode
+yarn tsc --watch
+```
+
+### Type Generation
+
+```bash
+# Generate .d.ts files
+yarn build:types
+
+# Output
+packages/excalidraw/dist/types/
+├── index.d.ts
+├── types.d.ts
+├── element.d.ts
+└── ...
+```
+
+## Testing
+
+### Vitest Configuration
+
+**Location:** `vitest.config.mts`
+
+```typescript
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  test: {
+    // Test environment
+    environment: 'jsdom',
+
+    // Setup files
+    setupFiles: ['./setupTests.ts'],
+
+    // Coverage
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'lcov'],
+
+      // Coverage thresholds
+      lines: 60,
+      branches: 70,
+      functions: 63,
+      statements: 60
+    },
+
+    // Globals
+    globals: true,
+
+    // Include/exclude
+    include: ['**/*.test.{ts,tsx}'],
+    exclude: ['node_modules', 'dist', 'build']
+  },
+
+  // Path resolution (same as Vite)
+  resolve: {
+    alias: {
+      '@excalidraw/excalidraw': '/packages/excalidraw',
+      '@excalidraw/common': '/packages/common/src',
+      // ...
+    }
+  }
+})
+```
+
+### Test Commands
+
+```bash
+# Run all tests
+yarn test
+
+# Run tests in watch mode
+yarn test:watch
+
+# Run tests with coverage
+yarn test:coverage
+
+# Update snapshots
+yarn test:update
+
+# Run specific test file
+yarn test element.test.ts
+```
+
+### Test Setup
+
+**Location:** `setupTests.ts`
+
+```typescript
+// setupTests.ts
+import { vi } from 'vitest'
+import '@testing-library/jest-dom'
+
+// Mock canvas
+HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+  fillRect: vi.fn(),
+  clearRect: vi.fn(),
+  getImageData: vi.fn(),
+  putImageData: vi.fn(),
+  // ... other canvas methods
+}))
+
+// Mock fonts
+Object.defineProperty(document, 'fonts', {
+  value: {
+    ready: Promise.resolve(),
+    load: vi.fn(() => Promise.resolve())
+  }
+})
+
+// Mock IndexedDB
+global.indexedDB = require('fake-indexeddb')
+```
+
+### Writing Tests
+
+```typescript
+import { describe, it, expect } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import { Excalidraw } from './index'
+
+describe('Excalidraw', () => {
+  it('renders canvas', () => {
+    render(<Excalidraw />)
+    const canvas = screen.getByRole('main')
+    expect(canvas).toBeInTheDocument()
+  })
+
+  it('creates element on click', async () => {
+    const { container } = render(<Excalidraw />)
+    const canvas = container.querySelector('canvas')
+
+    // Simulate drawing
+    fireEvent.mouseDown(canvas, { clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(canvas, { clientX: 200, clientY: 200 })
+    fireEvent.mouseUp(canvas, { clientX: 200, clientY: 200 })
+
+    // Check element was created
+    expect(screen.getByTestId('element')).toBeInTheDocument()
+  })
+})
+```
+
+## Linting
+
+### ESLint Configuration
+
+**Location:** `.eslintrc.js`
+
+```javascript
+module.exports = {
+  extends: [
+    'eslint:recommended',
+    'plugin:react/recommended',
+    'plugin:@typescript-eslint/recommended',
+    'plugin:react-hooks/recommended'
+  ],
+
+  parser: '@typescript-eslint/parser',
+
+  plugins: [
+    '@typescript-eslint',
+    'react',
+    'react-hooks'
+  ],
+
+  rules: {
+    // TypeScript
+    '@typescript-eslint/no-explicit-any': 'warn',
+    '@typescript-eslint/explicit-module-boundary-types': 'off',
+
+    // React
+    'react/react-in-jsx-scope': 'off',  // Not needed in React 17+
+    'react/prop-types': 'off',  // Using TypeScript
+
+    // Hooks
+    'react-hooks/rules-of-hooks': 'error',
+    'react-hooks/exhaustive-deps': 'warn'
+  },
+
+  settings: {
+    react: {
+      version: 'detect'
+    }
+  }
+}
+```
+
+### Lint Commands
+
+```bash
+# Lint all files
+yarn lint
+
+# Lint with auto-fix
+yarn lint:fix
+
+# Lint specific files
+yarn eslint src/**/*.ts
+```
+
+## Formatting
+
+### Prettier Configuration
+
+**Location:** `.prettierrc.json`
+
+```json
+{
+  "semi": false,
+  "singleQuote": false,
+  "trailingComma": "es5",
+  "tabWidth": 2,
+  "printWidth": 80,
+  "arrowParens": "always"
+}
+```
+
+### Format Commands
+
+```bash
+# Check formatting
+yarn format:check
+
+# Format all files
+yarn format
+
+# Format specific files
+yarn prettier --write "src/**/*.{ts,tsx}"
+```
+
+## CI/CD
+
+### GitHub Actions
+
+**Location:** `.github/workflows/`
+
+#### Build Workflow
+
+```yaml
+# .github/workflows/build.yml
+name: Build and Test
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+          cache: 'yarn'
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Type check
+        run: yarn test:typecheck
+
+      - name: Lint
+        run: yarn lint
+
+      - name: Test
+        run: yarn test:coverage
+
+      - name: Build packages
+        run: yarn build:packages
+
+      - name: Build app
+        run: yarn build
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v3
+```
+
+#### Release Workflow
+
+```yaml
+# .github/workflows/autorelease-excalidraw.yml
+name: Auto-release
+
+on:
+  push:
+    branches: [master]
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: yarn install
+
+      - name: Build
+        run: yarn build:packages
+
+      - name: Publish to npm
+        run: yarn publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+```
+
+## Development Workflow
+
+### Local Development
+
+```bash
+# 1. Install dependencies
+yarn install
+
+# 2. Build packages (in watch mode)
+yarn build:packages --watch
+
+# 3. Start app dev server (in another terminal)
+cd excalidraw-app
+yarn start
+```
+
+### Making Changes
+
+```bash
+# 1. Create feature branch
+git checkout -b feature/my-feature
+
+# 2. Make changes
+# ... edit files ...
+
+# 3. Type check
+yarn test:typecheck
+
+# 4. Lint
+yarn lint:fix
+
+# 5. Test
+yarn test
+
+# 6. Commit
+git add .
+git commit -m "feat: add my feature"
+
+# 7. Push
+git push origin feature/my-feature
+```
+
+### Pre-commit Hooks
+
+**Location:** `.husky/pre-commit`
+
+```bash
+#!/bin/sh
+. "$(dirname "$0")/_/husky.sh"
+
+# Type check
+yarn test:typecheck
+
+# Lint staged files
+yarn lint-staged
+
+# Run tests
+yarn test --run
+```
+
+### Package Scripts
+
+**Root `package.json`:**
+
+```json
+{
+  "scripts": {
+    // Development
+    "start": "yarn --cwd excalidraw-app start",
+    "dev": "yarn start",
+
+    // Building
+    "build": "yarn build:packages && yarn --cwd excalidraw-app build",
+    "build:packages": "yarn build:base && yarn build:utils",
+    "build:base": "node scripts/buildBase.js",
+    "build:utils": "node scripts/buildUtils.js",
+
+    // Testing
+    "test": "vitest",
+    "test:update": "vitest -u",
+    "test:coverage": "vitest --coverage",
+    "test:typecheck": "tsc --noEmit",
+
+    // Code quality
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+
+    // Combined checks
+    "fix": "yarn lint:fix && yarn format",
+    "validate": "yarn test:typecheck && yarn lint && yarn test"
+  }
+}
+```
+
+## Debugging
+
+### VS Code Configuration
+
+**Location:** `.vscode/launch.json`
+
+```json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "chrome",
+      "request": "launch",
+      "name": "Debug App",
+      "url": "http://localhost:3000",
+      "webRoot": "${workspaceFolder}/excalidraw-app",
+      "sourceMapPathOverrides": {
+        "webpack:///./*": "${webRoot}/*"
+      }
+    },
+    {
+      "type": "node",
+      "request": "launch",
+      "name": "Debug Tests",
+      "runtimeExecutable": "yarn",
+      "runtimeArgs": ["test", "--inspect-brk"],
+      "console": "integratedTerminal"
+    }
+  ]
+}
+```
+
+### Browser DevTools
+
+Enable source maps in production builds for debugging:
+
+```javascript
+// vite.config.mts
+export default defineConfig({
+  build: {
+    sourcemap: true  // Enable source maps
+  }
+})
+```
+
+## Performance Monitoring
+
+### Bundle Size Analysis
+
+```bash
+# Analyze bundle size
+yarn build --analyze
+
+# Output: dist/stats.html
+```
+
+### Size Limit
+
+**Location:** `.size-limit.json`
+
+```json
+[
+  {
+    "path": "packages/excalidraw/dist/prod/excalidraw.js",
+    "limit": "500 KB"
+  },
+  {
+    "path": "excalidraw-app/dist/assets/*.js",
+    "limit": "1 MB"
+  }
+]
+```
+
+```bash
+# Check bundle size limits
+yarn size-limit
+```
+
+## Best Practices
+
+### 1. Use Workspace Commands
+
+```bash
+# ✅ Run in specific workspace
+yarn workspace @excalidraw/excalidraw build
+
+# ❌ Navigate to directory
+cd packages/excalidraw && yarn build
+```
+
+### 2. Keep Dependencies Updated
+
+```bash
+# Check for updates
+yarn upgrade-interactive --latest
+
+# Update specific package
+yarn upgrade react@latest
+```
+
+### 3. Use Type-Safe Imports
+
+```typescript
+// ✅ Use path aliases
+import { FONT_FAMILY } from "@excalidraw/common"
+
+// ❌ Use relative paths
+import { FONT_FAMILY } from "../../common/src/constants"
+```
+
+### 4. Run Quality Checks Before Commit
+
+```bash
+# Run all checks
+yarn validate
+```
+
+## Next Steps
+
+- [Contributing Guide](../introduction/contributing.mdx) - How to contribute
+- [Architecture Overview](./architecture-overview.mdx) - Understanding the codebase

@@ -1,0 +1,733 @@
+# Collaboration Architecture
+
+Excalidraw supports real-time multiplayer collaboration with conflict resolution, cursor tracking, and end-to-end encryption.
+
+**Note:** Collaboration features are part of the excalidraw-app, not the base library.
+
+**Location:** `excalidraw-app/collab/`
+
+## Overview
+
+The collaboration system enables multiple users to work on the same drawing simultaneously with:
+
+- Real-time synchronization
+- Conflict resolution
+- Cursor and selection tracking
+- End-to-end encryption
+- Offline support with reconciliation
+
+## Architecture
+
+```
+┌─────────────┐         WebSocket          ┌─────────────┐
+│  Client A   │◄──────────────────────────►│   Server    │
+└─────────────┘                             └──────┬──────┘
+                                                   │
+┌─────────────┐         WebSocket                 │
+│  Client B   │◄───────────────────────────────────┘
+└─────────────┘
+```
+
+### Components
+
+1. **Collab Component** (`excalidraw-app/collab/Collab.tsx`)
+   - Main collaboration coordinator
+   - Manages WebSocket connection
+   - Handles user presence
+
+2. **Portal** (`excalidraw-app/collab/Portal.tsx`)
+   - WebSocket abstraction layer
+   - Message routing
+   - Connection management
+
+3. **Reconciliation** (`packages/excalidraw/data/reconcile.ts`)
+   - Conflict resolution
+   - Element merging
+   - Version-based synchronization
+
+## Connection Flow
+
+### 1. Room Creation/Joining
+
+```typescript
+// excalidraw-app/collab/Collab.tsx
+
+class Collab {
+  async startCollaboration(roomId: string) {
+    // 1. Connect to room
+    this.portal = new Portal({
+      roomId,
+      onConnect: this.handleConnect,
+      onDisconnect: this.handleDisconnect,
+      onMessage: this.handleMessage
+    })
+
+    await this.portal.open()
+
+    // 2. Load initial scene from server
+    const initialScene = await this.portal.loadScene()
+
+    // 3. Subscribe to updates
+    this.portal.subscribe()
+  }
+}
+```
+
+### 2. WebSocket Connection
+
+```typescript
+// excalidraw-app/collab/Portal.tsx
+
+class Portal {
+  private socket: WebSocket
+
+  async open() {
+    this.socket = new WebSocket(SERVER_URL)
+
+    this.socket.on('connect', () => {
+      // Send join message
+      this.socket.emit('join-room', {
+        roomId: this.roomId,
+        userId: this.userId
+      })
+    })
+
+    this.socket.on('room-joined', (data) => {
+      this.handleRoomJoined(data)
+    })
+
+    this.socket.on('scene-update', (data) => {
+      this.handleSceneUpdate(data)
+    })
+
+    this.socket.on('user-joined', (data) => {
+      this.handleUserJoined(data)
+    })
+
+    this.socket.on('user-left', (data) => {
+      this.handleUserLeft(data)
+    })
+  }
+}
+```
+
+## Data Synchronization
+
+### Message Types
+
+```typescript
+type CollabMessage =
+  | { type: 'SCENE_INIT', payload: SceneData }
+  | { type: 'SCENE_UPDATE', payload: SceneUpdate }
+  | { type: 'MOUSE_LOCATION', payload: MouseLocation }
+  | { type: 'IDLE_STATUS', payload: IdleStatus }
+  | { type: 'USER_JOINED', payload: UserInfo }
+  | { type: 'USER_LEFT', payload: { userId: string } }
+
+interface SceneUpdate {
+  elements: ExcalidrawElement[]
+  files?: BinaryFiles
+}
+
+interface MouseLocation {
+  x: number
+  y: number
+  pointer: "mouse" | "touch"
+  button: "down" | "up"
+  selectedElementIds: { [id: string]: true }
+}
+```
+
+### Sending Updates
+
+```typescript
+// When local elements change
+useEffect(() => {
+  if (!collabAPI) return
+
+  // Broadcast changes to other clients
+  collabAPI.broadcastElements(elements)
+}, [elements])
+
+// Implementation
+class CollabAPI {
+  broadcastElements(elements: ExcalidrawElement[]) {
+    // Filter only changed elements
+    const changedElements = elements.filter(el =>
+      this.hasElementChanged(el)
+    )
+
+    // Send to server
+    this.portal.broadcastSceneUpdate({
+      elements: changedElements,
+      files: this.getNewFiles()
+    })
+
+    // Update sent cache
+    this.updateSentCache(changedElements)
+  }
+}
+```
+
+### Receiving Updates
+
+```typescript
+// When remote updates arrive
+handleSceneUpdate(update: SceneUpdate) {
+  const { elements: remoteElements, files: remoteFiles } = update
+
+  // Reconcile with local elements
+  const reconciled = reconcileElements(
+    this.localElements,
+    remoteElements,
+    this.appState
+  )
+
+  // Update scene
+  this.excalidrawAPI.updateScene({
+    elements: reconciled.elements,
+    files: remoteFiles,
+    commitToHistory: false  // Don't add to undo stack
+  })
+
+  // Update local cache
+  this.localElements = reconciled.elements
+}
+```
+
+## Conflict Resolution
+
+**Location:** `packages/excalidraw/data/reconcile.ts`
+
+### Version-Based Reconciliation
+
+Elements use version numbers to resolve conflicts:
+
+```typescript
+export function reconcileElements(
+  localElements: ExcalidrawElement[],
+  remoteElements: ExcalidrawElement[],
+  localAppState: AppState
+): ReconcileResult {
+  const elementMap = new Map<string, ExcalidrawElement>()
+
+  // Add local elements
+  for (const element of localElements) {
+    elementMap.set(element.id, element)
+  }
+
+  // Merge remote elements
+  for (const remoteElement of remoteElements) {
+    const localElement = elementMap.get(remoteElement.id)
+
+    if (!localElement) {
+      // New element from remote
+      elementMap.set(remoteElement.id, remoteElement)
+      continue
+    }
+
+    // Resolve conflict
+    const merged = resolveConflict(localElement, remoteElement, localAppState)
+    elementMap.set(merged.id, merged)
+  }
+
+  return {
+    elements: Array.from(elementMap.values()),
+    appState: localAppState
+  }
+}
+```
+
+### Conflict Resolution Logic
+
+```typescript
+function resolveConflict(
+  local: ExcalidrawElement,
+  remote: ExcalidrawElement,
+  appState: AppState
+): ExcalidrawElement {
+  // 1. Check if element is being edited locally
+  if (isBeingEdited(local, appState)) {
+    // Keep local version during editing
+    return local
+  }
+
+  // 2. Compare versions
+  if (remote.version > local.version) {
+    // Remote is newer - use remote
+    return remote
+  }
+
+  if (remote.version < local.version) {
+    // Local is newer - keep local
+    return local
+  }
+
+  // 3. Same version - use versionNonce as tie-breaker
+  if (remote.versionNonce > local.versionNonce) {
+    return remote
+  }
+
+  return local
+}
+```
+
+### Detecting Local Edits
+
+```typescript
+function isBeingEdited(
+  element: ExcalidrawElement,
+  appState: AppState
+): boolean {
+  // Check if element is selected
+  if (appState.selectedElementIds[element.id]) {
+    return true
+  }
+
+  // Check if text element is being edited
+  if (
+    isTextElement(element) &&
+    appState.editingElement?.id === element.id
+  ) {
+    return true
+  }
+
+  // Check if linear element is being edited
+  if (
+    isLinearElement(element) &&
+    appState.editingLinearElement?.elementId === element.id
+  ) {
+    return true
+  }
+
+  return false
+}
+```
+
+## Fractional Indexing
+
+**Location:** `packages/element/src/fractionalIndex.ts`
+
+Fractional indexing enables efficient element reordering without reindexing all elements:
+
+```typescript
+type FractionalIndex = string
+
+// Generate index between two elements
+function generateIndex(
+  before: FractionalIndex | null,
+  after: FractionalIndex | null
+): FractionalIndex {
+  if (!before && !after) {
+    return "a0"
+  }
+
+  if (!before) {
+    return generateBefore(after)
+  }
+
+  if (!after) {
+    return generateAfter(before)
+  }
+
+  return generateBetween(before, after)
+}
+
+// Examples:
+// generateIndex(null, null)      → "a0"
+// generateIndex("a0", "a2")      → "a1"
+// generateIndex("a0", "a1")      → "a0V"
+// generateIndex("a0V", "a1")     → "a0m"
+```
+
+### Why Fractional Indexing?
+
+Traditional integer indices require reindexing:
+
+```typescript
+// ❌ Integer indices - must reindex on insert
+elements = [
+  { id: "1", index: 0 },
+  { id: "2", index: 1 },  // Insert here
+  { id: "3", index: 2 }   // Must update to 3
+]
+
+// ✅ Fractional indices - no reindexing needed
+elements = [
+  { id: "1", index: "a0" },
+  { id: "2", index: "a1" },  // Insert at "a0V"
+  { id: "3", index: "a2" }   // No change needed
+]
+```
+
+## User Presence
+
+### Cursor Tracking
+
+```typescript
+interface Collaborator {
+  id: string
+  username: string
+  color: string
+  pointer?: {
+    x: number
+    y: number
+  }
+  selectedElementIds: { [id: string]: true }
+}
+
+// Broadcast cursor position
+function broadcastMouseLocation(x: number, y: number) {
+  collabAPI.broadcastMouseLocation({
+    x,
+    y,
+    pointer: "mouse",
+    button: "up",
+    selectedElementIds: appState.selectedElementIds
+  })
+}
+
+// Render collaborator cursors
+function renderCollaborators(
+  context: CanvasRenderingContext2D,
+  collaborators: Map<string, Collaborator>
+) {
+  for (const [id, collaborator] of collaborators) {
+    if (!collaborator.pointer) continue
+
+    // Draw cursor
+    context.fillStyle = collaborator.color
+    context.beginPath()
+    context.arc(
+      collaborator.pointer.x,
+      collaborator.pointer.y,
+      4,
+      0,
+      Math.PI * 2
+    )
+    context.fill()
+
+    // Draw username
+    context.fillText(
+      collaborator.username,
+      collaborator.pointer.x + 10,
+      collaborator.pointer.y
+    )
+  }
+}
+```
+
+### Selection Tracking
+
+Highlight elements selected by collaborators:
+
+```typescript
+function renderCollaboratorSelection(
+  context: CanvasRenderingContext2D,
+  element: ExcalidrawElement,
+  collaborators: Map<string, Collaborator>
+) {
+  // Find collaborators selecting this element
+  const selectingCollaborators = Array.from(collaborators.values()).filter(
+    collaborator => collaborator.selectedElementIds[element.id]
+  )
+
+  if (selectingCollaborators.length === 0) return
+
+  // Draw selection outline for each collaborator
+  for (const collaborator of selectingCollaborators) {
+    const bounds = getElementBounds(element)
+
+    context.strokeStyle = collaborator.color
+    context.lineWidth = 2 / appState.zoom.value
+    context.strokeRect(
+      bounds.x - 5,
+      bounds.y - 5,
+      bounds.width + 10,
+      bounds.height + 10
+    )
+  }
+}
+```
+
+## Encryption
+
+Excalidraw uses end-to-end encryption for collaboration:
+
+**Location:** `packages/excalidraw/data/encryption.ts`
+
+### Key Generation
+
+```typescript
+// Generate room key from room link
+async function generateRoomKey(roomLinkFragment: string): Promise<CryptoKey> {
+  const encoder = new TextEncoder()
+  const data = encoder.encode(roomLinkFragment)
+
+  // Hash to get key material
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data)
+
+  // Import as encryption key
+  return crypto.subtle.importKey(
+    'raw',
+    hashBuffer,
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt', 'decrypt']
+  )
+}
+```
+
+### Encrypting Data
+
+```typescript
+async function encryptData(
+  data: Uint8Array,
+  key: CryptoKey
+): Promise<{ data: Uint8Array; iv: Uint8Array }> {
+  // Generate random IV
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+
+  // Encrypt
+  const encrypted = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    data
+  )
+
+  return {
+    data: new Uint8Array(encrypted),
+    iv
+  }
+}
+```
+
+### Decrypting Data
+
+```typescript
+async function decryptData(
+  encryptedData: Uint8Array,
+  iv: Uint8Array,
+  key: CryptoKey
+): Promise<Uint8Array> {
+  const decrypted = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    encryptedData
+  )
+
+  return new Uint8Array(decrypted)
+}
+```
+
+### Usage in Collaboration
+
+```typescript
+// Before sending
+async function broadcastElements(elements: ExcalidrawElement[]) {
+  const json = JSON.stringify(elements)
+  const data = new TextEncoder().encode(json)
+
+  const { data: encrypted, iv } = await encryptData(data, roomKey)
+
+  portal.send({
+    type: 'SCENE_UPDATE',
+    encrypted: arrayBufferToBase64(encrypted),
+    iv: arrayBufferToBase64(iv)
+  })
+}
+
+// After receiving
+async function handleSceneUpdate(message: EncryptedMessage) {
+  const encrypted = base64ToArrayBuffer(message.encrypted)
+  const iv = base64ToArrayBuffer(message.iv)
+
+  const decrypted = await decryptData(encrypted, iv, roomKey)
+  const json = new TextDecoder().decode(decrypted)
+  const elements = JSON.parse(json)
+
+  reconcileAndUpdate(elements)
+}
+```
+
+## Offline Support
+
+### Queuing Updates
+
+```typescript
+class CollabQueue {
+  private queue: SceneUpdate[] = []
+  private isOnline = true
+
+  send(update: SceneUpdate) {
+    if (this.isOnline) {
+      this.portal.send(update)
+    } else {
+      // Queue for later
+      this.queue.push(update)
+    }
+  }
+
+  handleOnline() {
+    this.isOnline = true
+
+    // Send queued updates
+    for (const update of this.queue) {
+      this.portal.send(update)
+    }
+
+    this.queue = []
+  }
+
+  handleOffline() {
+    this.isOnline = false
+  }
+}
+```
+
+### Reconnection
+
+```typescript
+class Portal {
+  private reconnectAttempts = 0
+  private maxReconnectAttempts = 5
+
+  handleDisconnect() {
+    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+      this.emit('max-reconnect-attempts-reached')
+      return
+    }
+
+    // Exponential backoff
+    const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 30000)
+
+    setTimeout(() => {
+      this.reconnectAttempts++
+      this.reconnect()
+    }, delay)
+  }
+
+  async reconnect() {
+    await this.open()
+
+    // Request full scene sync
+    this.requestSceneSync()
+
+    this.reconnectAttempts = 0
+  }
+}
+```
+
+## Performance Optimizations
+
+### Throttling Updates
+
+```typescript
+// Throttle cursor broadcasts
+const broadcastMouseLocation = throttle((x: number, y: number) => {
+  collabAPI.broadcastMouseLocation({ x, y })
+}, 50)  // Max 20 updates/second
+```
+
+### Batching Element Updates
+
+```typescript
+class CollabAPI {
+  private pendingUpdates: ExcalidrawElement[] = []
+  private broadcastTimer: number | null = null
+
+  queueUpdate(element: ExcalidrawElement) {
+    this.pendingUpdates.push(element)
+
+    // Debounce broadcast
+    if (this.broadcastTimer) {
+      clearTimeout(this.broadcastTimer)
+    }
+
+    this.broadcastTimer = setTimeout(() => {
+      this.flushUpdates()
+    }, 100)
+  }
+
+  flushUpdates() {
+    if (this.pendingUpdates.length === 0) return
+
+    this.portal.broadcastSceneUpdate({
+      elements: this.pendingUpdates
+    })
+
+    this.pendingUpdates = []
+    this.broadcastTimer = null
+  }
+}
+```
+
+### Compression
+
+```typescript
+// Compress large payloads
+async function compressAndSend(data: string) {
+  if (data.length < 1024) {
+    // Small payload - send as-is
+    portal.send({ data })
+    return
+  }
+
+  // Large payload - compress
+  const compressed = await compress(data)
+  portal.send({ compressed })
+}
+```
+
+## Best Practices
+
+### 1. Handle Connection States
+
+```typescript
+type ConnectionState = 'connecting' | 'connected' | 'disconnected'
+
+function CollabIndicator({ state }: { state: ConnectionState }) {
+  return (
+    <div className={`collab-indicator ${state}`}>
+      {state === 'connected' && '🟢 Connected'}
+      {state === 'connecting' && '🟡 Connecting...'}
+      {state === 'disconnected' && '🔴 Disconnected'}
+    </div>
+  )
+}
+```
+
+### 2. Preserve Local Edits
+
+```typescript
+// Never overwrite elements being actively edited
+if (isBeingEdited(element, appState)) {
+  // Keep local version
+  continue
+}
+```
+
+### 3. Use Optimistic Updates
+
+```typescript
+// Update local state immediately
+const newElements = [...elements, newElement]
+setElements(newElements)
+
+// Then broadcast to server
+collabAPI.broadcastElements([newElement])
+```
+
+### 4. Handle Conflicts Gracefully
+
+```typescript
+// Show notification when conflict occurs
+if (elementWasOverwritten) {
+  showToast('Your changes were overwritten by another user')
+}
+```
+
+## Next Steps
+
+- [State Management](./state-management.mdx) - Managing collaborative state
+- [Element System](./element-system.mdx) - Element versioning and reconciliation
