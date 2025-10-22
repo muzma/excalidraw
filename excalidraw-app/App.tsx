@@ -4,6 +4,8 @@ import {
   TTDDialogTrigger,
   CaptureUpdateAction,
   reconcileElements,
+  Footer,
+  Sidebar,
 } from "@excalidraw/excalidraw";
 import { trackEvent } from "@excalidraw/excalidraw/analytics";
 import { getDefaultAppState } from "@excalidraw/excalidraw/appState";
@@ -95,6 +97,7 @@ import Collab, {
 import { AppFooter } from "./components/AppFooter";
 import { AppMainMenu } from "./components/AppMainMenu";
 import { AppWelcomeScreen } from "./components/AppWelcomeScreen";
+import { IconLibrarySidebar } from "./components/IconLibrarySidebar";
 import {
   ExportToExcalidrawPlus,
   exportToExcalidrawPlus,
@@ -673,6 +676,8 @@ const ExcalidrawWrapper = () => {
     null,
   );
 
+  const [iconLibraryDocked, setIconLibraryDocked] = useState(false);
+
   const onExportToBackend = async (
     exportedElements: readonly NonDeletedExcalidrawElement[],
     appState: Partial<AppState>,
@@ -901,6 +906,17 @@ const ExcalidrawWrapper = () => {
         </OverwriteConfirmDialog>
         <AppFooter onChange={() => excalidrawAPI?.refresh()} />
         {excalidrawAPI && <AIComponents excalidrawAPI={excalidrawAPI} />}
+
+        <IconLibrarySidebar
+          docked={iconLibraryDocked}
+          onDock={setIconLibraryDocked}
+        />
+
+        <Footer>
+          <Sidebar.Trigger name="icon-library" tab="ui-elements">
+            Icon Library
+          </Sidebar.Trigger>
+        </Footer>
 
         <TTDDialogTrigger />
         {isCollaborating && isOffline && (
